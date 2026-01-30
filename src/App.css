@@ -21,7 +21,21 @@
 
 .status-nav {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 1.5rem;
+}
+
+.status-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.status-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
 }
 
 .status-nav a,
@@ -38,6 +52,21 @@
 }
 
 .status-nav-subscribe:hover {
+  text-decoration: underline;
+}
+
+.status-nav-report {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: #0052cc;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.status-nav-report:hover {
   text-decoration: underline;
 }
 
@@ -196,6 +225,18 @@
   color: #6b778c;
 }
 
+.powered-by-link {
+  text-decoration: none;
+  color: #6b778c;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: color 0.15s ease;
+}
+
+.powered-by-link:hover {
+  color: #172b4d;
+}
+
 /* Subscribe modal */
 .subscribe-overlay {
   position: fixed;
@@ -231,13 +272,19 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: none;
   background: transparent;
   color: #6b778c;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.subscribe-tab-icon svg,
+.subscribe-tab-close svg {
+  flex-shrink: 0;
 }
 
 .subscribe-tab-icon:hover,
@@ -297,6 +344,23 @@
   outline: none;
   border-color: #0052cc;
   box-shadow: 0 0 0 2px rgba(0, 82, 204, 0.2);
+}
+
+.subscribe-select {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #dfe1e6;
+  border-radius: 4px;
+  color: #172b4d;
+  background: #fff;
+  cursor: pointer;
+}
+
+.subscribe-error {
+  font-size: 0.875rem;
+  color: #de350b;
+  margin: 0 0 0.5rem;
 }
 
 .subscribe-submit {

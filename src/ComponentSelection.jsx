@@ -33,7 +33,8 @@ function SectionCheckbox({ section, checked, onToggle }) {
   )
 }
 
-function ComponentSelection({ email, onBack, onSaved }) {
+function ComponentSelection({ email, sms, onBack, onSaved }) {
+  const distinctId = (email?.trim() || sms?.trim()) || ''
   const [sections, setSections] = useState([])
   const [categoriesLoading, setCategoriesLoading] = useState(true)
   const [categoriesError, setCategoriesError] = useState(null)
@@ -81,15 +82,16 @@ function ComponentSelection({ email, onBack, onSaved }) {
     return () => { cancelled = true }
   }, [])
 
-  // After categories load, if email is present, fetch user's current subscriptions from SuprSend so checkboxes persist on refresh.
+  // After categories load, if email or sms is present, fetch user's current subscriptions from SuprSend so checkboxes persist on refresh.
   useEffect(() => {
-    if (!email?.trim() || sections.length === 0) return
+    if (!distinctId || sections.length === 0) return
     let cancelled = false
     async function loadPreferences() {
       try {
         const controller = new AbortController()
         const timeoutId = setTimeout(() => controller.abort(), 15000)
-        const res = await fetch(`${API_BASE}/user-preferences?email=${encodeURIComponent(email.trim())}`, { signal: controller.signal })
+        const query = email?.trim() ? `email=${encodeURIComponent(email.trim())}` : `sms=${encodeURIComponent(sms.trim())}`
+        const res = await fetch(`${API_BASE}/user-preferences?${query}`, { signal: controller.signal })
         clearTimeout(timeoutId)
         const data = await res.json().catch(() => ({}))
         if (cancelled) return
@@ -101,7 +103,7 @@ function ComponentSelection({ email, onBack, onSaved }) {
     }
     loadPreferences()
     return () => { cancelled = true }
-  }, [email, sections.length])
+  }, [distinctId, email, sms, sections.length])
 
   const toggleId = useCallback((id, checked) => {
     setSelectedIds((prev) =>
@@ -128,14 +130,24 @@ function ComponentSelection({ email, onBack, onSaved }) {
     setError(null)
     setSaving(true)
     try {
+      // Send only the channel the user subscribed with (no empty email when SMS-only)
+      const hasEmail = (email != null && String(email).trim()) !== ''
+      const body = hasEmail
+        ? { email: email.trim(), selectedIds }
+        : { sms: (sms || '').trim(), selectedIds }
       const res = await fetch(`${API_BASE}/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, selectedIds }),
+        body: JSON.stringify(body),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
-        throw new Error(data.message || `Subscribe failed: ${res.status}`)
+        let msg = data.message || `Subscribe failed: ${res.status}`
+        // Never show "Email is required" when user subscribed via SMS
+        if (!hasEmail && /email/i.test(msg) && /required/i.test(msg)) {
+          msg = 'SMS-only subscription is not allowed by your notification provider. Please subscribe with email, or contact support to enable SMS.'
+        }
+        throw new Error(msg)
       }
       setSuccess(true)
       onSaved?.()
@@ -158,7 +170,7 @@ function ComponentSelection({ email, onBack, onSaved }) {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.message || `Trigger failed: ${res.status}`)
-      setTriggerMessage('Notification sent. Check your email for the alert.')
+      setTriggerMessage('Notification sent. Check your email or SMS for the alert.')
       setTriggerOpen(false)
       setTriggerComponent('')
     } catch (err) {
@@ -183,7 +195,7 @@ function ComponentSelection({ email, onBack, onSaved }) {
         </a>
         <div className="component-selection-header-right">
           <button type="button" className="trigger-button-header" onClick={() => setTriggerOpen(true)}>
-            Trigger
+            Report incident
           </button>
         </div>
       </header>
@@ -191,7 +203,7 @@ function ComponentSelection({ email, onBack, onSaved }) {
       {triggerOpen && (
         <div className="trigger-overlay" onClick={(e) => e.target === e.currentTarget && setTriggerOpen(false)} role="dialog" aria-modal="true">
           <div className="trigger-modal">
-            <h3 className="trigger-title">Trigger notification</h3>
+            <h3 className="trigger-title">Report incident</h3>
             <p className="trigger-desc">Select a category to send a test notification to its subscribers.</p>
             <select
               className="trigger-select"
@@ -218,7 +230,7 @@ function ComponentSelection({ email, onBack, onSaved }) {
       <main className="component-selection-main">
         <h1 className="component-selection-title">Subscribe to updates</h1>
         <p className="component-selection-subtitle">
-          Choose which categories you want to receive notifications for. You are subscribing as <strong>{email}</strong>.
+          Choose which categories you want to receive notifications for. You are subscribing as <strong>{distinctId}</strong>.
         </p>
 
         {categoriesLoading && <p className="component-selection-loading">Loading categories…</p>}

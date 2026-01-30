@@ -1,13 +1,18 @@
 import { useState, useEffect } from 'react'
+import { MdEmail, MdSms, MdVideoCall } from 'react-icons/md'
+import { SiSlack } from 'react-icons/si'
+import { HiOutlineXMark } from 'react-icons/hi2'
 import './App.css'
 import ComponentSelection from './ComponentSelection'
+import ReportIncidentModal from './ReportIncidentModal'
 
 function getSubscribeStateFromUrl() {
   const pathname = window.location.pathname
   const params = new URLSearchParams(window.location.search)
-  const email = params.get('email') || ''
-  const onSubscribe = pathname === '/subscribe' && email
-  return { onSubscribe, email: email.trim() }
+  const email = (params.get('email') || '').trim()
+  const sms = (params.get('sms') || '').trim()
+  const onSubscribe = pathname === '/subscribe' && (email || sms)
+  return { onSubscribe, email, sms }
 }
 
 function useSubscribeFromUrl() {
@@ -25,10 +30,45 @@ function useSubscribeFromUrl() {
 const STATUS_OPERATIONAL = 'Operational'
 
 const TAB_EMAIL = 'email'
+const TAB_SMS = 'sms'
 
-function SubscribeModal({ isOpen, onClose, onSubscribeEmail }) {
+const SMS_COUNTRY_OPTIONS = [
+  { value: '91', label: 'India (+91)' },
+  { value: '1', label: 'United States (+1)' },
+  { value: 'other', label: 'Other (enter with +country code)' },
+]
+
+/** Normalize phone to E.164 using selected country code (91, 1, or 'other'). */
+function normalizePhone(value, countryCode) {
+  let digits = value.replace(/\D/g, '')
+  if (digits.length === 0) return ''
+  if (countryCode === 'other') {
+    if (!value.trim().startsWith('+')) return ''
+    return `+${digits}`
+  }
+  // India (+91): 10-digit mobile (starts with 6–9); strip leading 0 if present
+  if (countryCode === '91') {
+    if (digits.startsWith('0')) digits = digits.replace(/^0+/, '')
+    if (digits.length === 10 && /^[6-9]/.test(digits)) return `+91${digits}`
+    if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`
+    if (digits.startsWith('91')) return `+${digits}`
+    return `+91${digits}`
+  }
+  // US (+1): 10 digits or 1 + 10 digits
+  if (countryCode === '1') {
+    if (digits.length === 10 && digits[0] !== '0') return `+1${digits}`
+    if (digits.length === 11 && digits[0] === '1') return `+${digits}`
+    return `+1${digits}`
+  }
+  return `+${digits}`
+}
+
+function SubscribeModal({ isOpen, onClose, onSubscribeEmail, onSubscribeSms }) {
   const [activeTab, setActiveTab] = useState(TAB_EMAIL)
   const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
+  const [smsCountry, setSmsCountry] = useState('91')
+  const [smsError, setSmsError] = useState(null)
 
   if (!isOpen) return null
 
@@ -36,11 +76,29 @@ function SubscribeModal({ isOpen, onClose, onSubscribeEmail }) {
     if (e.target === e.currentTarget) onClose()
   }
 
-  const handleSubmit = (e) => {
+  const handleEmailSubmit = (e) => {
     e.preventDefault()
     if (email.trim()) {
       onSubscribeEmail(email.trim())
       onClose()
+    }
+  }
+
+  const handleSmsSubmit = (e) => {
+    e.preventDefault()
+    setSmsError(null)
+    const raw = phone.trim()
+    if (!raw) return
+    const normalized = normalizePhone(raw, smsCountry)
+    if (smsCountry === 'other' && !raw.startsWith('+')) {
+      setSmsError('For Other, please enter the number with + and country code (e.g. +44 7700 900000).')
+      return
+    }
+    if (normalized) {
+      onSubscribeSms(normalized)
+      onClose()
+    } else {
+      setSmsError('Please enter a valid phone number.')
     }
   }
 
@@ -55,39 +113,25 @@ function SubscribeModal({ isOpen, onClose, onSubscribeEmail }) {
             title="Email"
             aria-pressed={activeTab === TAB_EMAIL}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-              <polyline points="22,6 12,13 2,6" />
-            </svg>
+            <MdEmail size={22} aria-hidden />
           </button>
-          <button type="button" className="subscribe-tab-icon" title="SMS" aria-pressed="false">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
-              <line x1="12" y1="18" x2="12.01" y2="18" />
-            </svg>
+          <button
+            type="button"
+            className={`subscribe-tab-icon ${activeTab === TAB_SMS ? 'active' : ''}`}
+            onClick={() => setActiveTab(TAB_SMS)}
+            title="SMS"
+            aria-pressed={activeTab === TAB_SMS}
+          >
+            <MdSms size={22} aria-hidden />
           </button>
           <button type="button" className="subscribe-tab-icon" title="Slack" aria-pressed="false">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521v2.521H8.834a2.528 2.528 0 0 1-2.521-2.521A2.528 2.528 0 0 1 8.834 6.313zM18.956 8.834a2.528 2.528 0 0 1 2.521-2.521 2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521h-2.521V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.521 2.523 2.528 2.528 0 0 1-2.521 2.52 2.527 2.527 0 0 1-2.521-2.52v-2.521h2.521zM15.165 17.688a2.527 2.527 0 0 1-2.521-2.523 2.526 2.526 0 0 1 2.521-2.52h2.521v2.52a2.528 2.528 0 0 1-2.521 2.523z" />
-            </svg>
+            <SiSlack size={22} aria-hidden />
           </button>
-          <button type="button" className="subscribe-tab-icon" title="Chat" aria-pressed="false">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </button>
-          <button type="button" className="subscribe-tab-icon" title="RSS" aria-pressed="false">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 11a9 9 0 0 1 9 9" />
-              <path d="M4 4a16 16 0 0 1 16 16" />
-              <circle cx="5" cy="19" r="1" />
-            </svg>
+          <button type="button" className="subscribe-tab-icon" title="Microsoft Teams" aria-pressed="false">
+            <MdVideoCall size={22} aria-hidden />
           </button>
           <button type="button" className="subscribe-tab-close" onClick={onClose} title="Close" aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <HiOutlineXMark size={22} aria-hidden />
           </button>
         </div>
 
@@ -96,7 +140,7 @@ function SubscribeModal({ isOpen, onClose, onSubscribeEmail }) {
             <p id="subscribe-modal-title" className="subscribe-instruction">
               Get email notifications whenever we <strong>create</strong>, <strong>update</strong> or <strong>resolve</strong> an incident.
             </p>
-            <form onSubmit={handleSubmit} className="subscribe-form">
+            <form onSubmit={handleEmailSubmit} className="subscribe-form">
               <label htmlFor="subscribe-email" className="subscribe-label">Email address:</label>
               <input
                 id="subscribe-email"
@@ -111,6 +155,45 @@ function SubscribeModal({ isOpen, onClose, onSubscribeEmail }) {
             </form>
             <p className="subscribe-disclaimer">
               By subscribing you agree to our <a href="#privacy">Privacy Policy</a>. This site is protected by reCAPTCHA and the Google <a href="#privacy">Privacy Policy</a> and <a href="#terms">Terms of Service</a> apply.
+            </p>
+          </div>
+        )}
+
+        {activeTab === TAB_SMS && (
+          <div className="subscribe-modal-content">
+            <p id="subscribe-modal-title-sms" className="subscribe-instruction">
+              Get SMS notifications whenever we <strong>create</strong>, <strong>update</strong> or <strong>resolve</strong> an incident.
+            </p>
+            <form onSubmit={handleSmsSubmit} className="subscribe-form">
+              <label htmlFor="subscribe-country" className="subscribe-label">Country</label>
+              <select
+                id="subscribe-country"
+                className="subscribe-input subscribe-select"
+                value={smsCountry}
+                onChange={(e) => setSmsCountry(e.target.value)}
+                aria-label="Country code"
+              >
+                {SMS_COUNTRY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              <label htmlFor="subscribe-phone" className="subscribe-label">
+                {smsCountry === 'other' ? 'Phone number (with + and country code)' : 'Phone number'}
+              </label>
+              <input
+                id="subscribe-phone"
+                type="tel"
+                className="subscribe-input"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder={smsCountry === '91' ? '98765 43210' : smsCountry === '1' ? '234 567 8900' : '+44 7700 900000'}
+                required
+              />
+              {smsError && <p className="subscribe-error" role="alert">{smsError}</p>}
+              <button type="submit" className="subscribe-submit">Subscribe via SMS</button>
+            </form>
+            <p className="subscribe-disclaimer">
+              By subscribing you agree to our <a href="#privacy">Privacy Policy</a>. Message and data rates may apply.
             </p>
           </div>
         )}
@@ -172,26 +255,39 @@ function ServiceRow({ service }) {
 }
 
 function App() {
-  const { onSubscribe: urlOnSubscribe, email: urlEmail } = useSubscribeFromUrl()
+  const { onSubscribe: urlOnSubscribe, email: urlEmail, sms: urlSms } = useSubscribeFromUrl()
   const [subscribeOpen, setSubscribeOpen] = useState(false)
+  const [reportIncidentOpen, setReportIncidentOpen] = useState(false)
   const [view, setView] = useState(urlOnSubscribe ? 'component-selection' : 'status')
   const [componentSelectionEmail, setComponentSelectionEmail] = useState(urlEmail)
+  const [componentSelectionSms, setComponentSelectionSms] = useState(urlSms)
 
   // Keep state in sync with URL (e.g. after refresh or popstate)
   useEffect(() => {
-    if (urlOnSubscribe && urlEmail) {
+    if (urlOnSubscribe && (urlEmail || urlSms)) {
       setView('component-selection')
       setComponentSelectionEmail(urlEmail)
+      setComponentSelectionSms(urlSms)
     } else {
       setView('status')
       setComponentSelectionEmail('')
+      setComponentSelectionSms('')
     }
-  }, [urlOnSubscribe, urlEmail])
+  }, [urlOnSubscribe, urlEmail, urlSms])
 
   const handleSubscribeEmail = (email) => {
     const path = `/subscribe?email=${encodeURIComponent(email)}`
     window.history.pushState({}, '', path)
     setComponentSelectionEmail(email)
+    setComponentSelectionSms('')
+    setView('component-selection')
+  }
+
+  const handleSubscribeSms = (phone) => {
+    const path = `/subscribe?sms=${encodeURIComponent(phone)}`
+    window.history.pushState({}, '', path)
+    setComponentSelectionEmail('')
+    setComponentSelectionSms(phone)
     setView('component-selection')
   }
 
@@ -199,12 +295,14 @@ function App() {
     window.history.pushState({}, '', '/')
     setView('status')
     setComponentSelectionEmail('')
+    setComponentSelectionSms('')
   }
 
   if (view === 'component-selection') {
     return (
       <ComponentSelection
         email={componentSelectionEmail}
+        sms={componentSelectionSms}
         onBack={handleBackFromComponentSelection}
         onSaved={() => {}}
       />
@@ -215,16 +313,24 @@ function App() {
     <div className="status-page">
       <header className="status-header">
         <nav className="status-nav">
-          <a href="#support">Support</a>
-          <a href="#history">History</a>
-          <button type="button" className="status-nav-subscribe" onClick={() => setSubscribeOpen(true)}>Subscribe</button>
+          <div className="status-nav-left">
+            <a href="#support">Support</a>
+            <a href="#history">History</a>
+            <button type="button" className="status-nav-subscribe" onClick={() => setSubscribeOpen(true)}>Subscribe</button>
+          </div>
+          <div className="status-nav-right">
+            <button type="button" className="status-nav-report" onClick={() => setReportIncidentOpen(true)}>Report incident</button>
+          </div>
         </nav>
       </header>
+
+      <ReportIncidentModal isOpen={reportIncidentOpen} onClose={() => setReportIncidentOpen(false)} />
 
       <SubscribeModal
         isOpen={subscribeOpen}
         onClose={() => setSubscribeOpen(false)}
         onSubscribeEmail={handleSubscribeEmail}
+        onSubscribeSms={handleSubscribeSms}
       />
 
       <main className="status-main">
@@ -252,7 +358,9 @@ function App() {
       </main>
 
       <footer className="status-footer">
-        <p>Powered by Status Page</p>
+        <a href="https://suprsend.com" target="_blank" rel="noopener noreferrer" className="powered-by-link">
+          Powered by SuprSend
+        </a>
       </footer>
     </div>
   )

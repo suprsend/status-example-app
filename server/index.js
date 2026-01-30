@@ -52,7 +52,10 @@ async function suprSend(method, path, body = undefined) {
   } catch {
     throw new Error(`SuprSend error: ${res.status} ${text}`)
   }
-  if (!res.ok) throw new Error(data?.message || `SuprSend ${res.status}: ${text}`)
+  if (!res.ok) {
+    const errMsg = data?.message ?? data?.error ?? (typeof data?.detail === 'string' ? data.detail : null) ?? `SuprSend ${res.status}: ${text}`
+    throw new Error(errMsg)
+  }
   return data
 }
 
@@ -234,17 +237,19 @@ app.get('/api/categories', async (_req, res) => {
   }
 })
 
-/** GET /api/user-preferences?email=xxx - returns { selectedIds } from SuprSend object subscriptions so the subscribe UI can restore checkboxes on refresh. */
+/** GET /api/user-preferences?email=xxx or ?sms=xxx - returns { selectedIds } from SuprSend object subscriptions so the subscribe UI can restore checkboxes on refresh. */
 app.get('/api/user-preferences', async (req, res) => {
   try {
-    const email = req.query.email
-    if (!email || typeof email !== 'string' || !email.trim()) {
-      return res.status(400).json({ message: 'email query is required' })
+    const email = (req.query.email && typeof req.query.email === 'string') ? req.query.email.trim() : ''
+    const sms = (req.query.sms && typeof req.query.sms === 'string') ? req.query.sms.trim() : ''
+    const distinctId = email || sms
+    if (!distinctId) {
+      return res.status(400).json({ message: 'email or sms query is required' })
     }
     if (!process.env.SUPRSEND_WORKSPACE || !process.env.SUPRSEND_API_KEY) {
       return res.status(503).json({ message: 'SUPRSEND_WORKSPACE and SUPRSEND_API_KEY must be set', selectedIds: [] })
     }
-    const distinctId = email.trim().toLowerCase()
+    const normalizedId = email ? distinctId.toLowerCase() : distinctId
     const { sections, allCategories } = await getCategoriesWithSections()
     const validSlugs = new Set([...sections.map((s) => s.slug), ...allCategories.map((c) => c.slug)])
 
@@ -252,7 +257,7 @@ app.get('/api/user-preferences', async (req, res) => {
     let after = null
     const limit = 100
     do {
-      const path = `/v1/user/${encodeURIComponent(distinctId)}/subscribed_to/object/?limit=${limit}${after ? `&after=${encodeURIComponent(after)}` : ''}`
+      const path = `/v1/user/${encodeURIComponent(normalizedId)}/subscribed_to/object/?limit=${limit}${after ? `&after=${encodeURIComponent(after)}` : ''}`
       const data = await suprSend('GET', path).catch((err) => {
         if (err.message && (err.message.includes('404') || err.message.includes('not found'))) return { results: [], meta: { has_next: false } }
         throw err
@@ -273,15 +278,23 @@ app.get('/api/user-preferences', async (req, res) => {
   }
 })
 
-/** POST /api/subscribe - body: { email, selectedIds: string[] }. selectedIds can include section slugs (e.g. esignature) and category slugs (e.g. na1, na21).
- * Keeps SuprSend in sync: each selected slug = preference category opt_in (for categories) + object subscription; each unselected = opt_out + removed from object. */
+/** POST /api/subscribe - body: { email?, sms?, selectedIds: string[] }. Provide either email or sms (E.164 for SMS, e.g. +1234567890).
+ * selectedIds can include section slugs and category slugs. Keeps SuprSend in sync: preference opt_in/opt_out + object subscriptions. */
 app.post('/api/subscribe', async (req, res) => {
+  let isSmsOnlyRequest = false
   try {
-    const { email, selectedIds } = req.body
-    if (!email || typeof email !== 'string' || !email.trim()) {
-      return res.status(400).json({ message: 'Email is required' })
+    const { email, sms, selectedIds } = req.body
+    // Treat missing or empty string as absent; prefer sms when both present so SMS-only flow works
+    const emailVal = (email != null && typeof email === 'string') ? String(email).trim() : ''
+    const smsVal = (sms != null && typeof sms === 'string') ? String(sms).trim() : ''
+    isSmsOnlyRequest = !!smsVal && !emailVal
+    if (emailVal && smsVal) {
+      return res.status(400).json({ message: 'Provide either email or sms, not both' })
     }
-    const distinctId = email.trim().toLowerCase()
+    if (!emailVal && !smsVal) {
+      return res.status(400).json({ message: 'Email or SMS (phone in E.164) is required' })
+    }
+    const distinctId = smsVal ? smsVal : emailVal.toLowerCase()
     const { sections, allCategories } = await getCategoriesWithSections()
     const sectionSlugs = new Set(sections.map((s) => s.slug))
     const categorySlugs = new Set(allCategories.map((c) => c.slug))
@@ -292,10 +305,22 @@ app.post('/api/subscribe', async (req, res) => {
 
     const tenantId = getTenantId()
 
-    // Upsert user (distinct_id = email, add email channel)
-    await suprSend('POST', `/v1/user/${encodeURIComponent(distinctId)}/`, {
-      $email: [distinctId],
-    })
+    // Upsert user: add email or SMS channel (SuprSend requires E.164 for $sms, e.g. +1234567890)
+    // Some SuprSend workspaces require $email; for SMS-only we try with $sms first, then retry with a placeholder email if "email is required"
+    let payload = emailVal ? { $email: [distinctId] } : { $sms: [distinctId] }
+    try {
+      await suprSend('POST', `/v1/user/${encodeURIComponent(distinctId)}/`, payload)
+    } catch (userErr) {
+      const errMsg = (userErr.message || '').toString()
+      if (!emailVal && /email/i.test(errMsg) && /required/i.test(errMsg)) {
+        // Workaround: add a non-routable placeholder email so user can be created and receive SMS
+        const placeholderEmail = `sms-${distinctId.replace(/\D/g, '')}@sms.placeholder.local`
+        payload = { $sms: [distinctId], $email: [placeholderEmail] }
+        await suprSend('POST', `/v1/user/${encodeURIComponent(distinctId)}/`, payload)
+      } else {
+        throw userErr
+      }
+    }
 
     // Preference category: opt_in for selected categories, opt_out for others (so e.g. uncheck na21 → na21 opt_out on platform)
     for (const cat of allCategories) {
@@ -322,7 +347,19 @@ app.post('/api/subscribe', async (req, res) => {
     return res.json({ success: true })
   } catch (err) {
     console.error('Subscribe error:', err)
-    return res.status(500).json({ message: err.message || 'Subscribe failed' })
+    let msg = (err.message || 'Subscribe failed').toString()
+    // For SMS-only requests, never show "Email is required" (or similar) from SuprSend
+    if (isSmsOnlyRequest) {
+      if (/email/i.test(msg) && /required/i.test(msg)) {
+        return res.status(400).json({
+          message: 'SMS-only subscription is not allowed by your notification provider. Please subscribe with email, or contact support to enable SMS.',
+        })
+      }
+      // Sanitize any remaining "email is required" phrasing so it never reaches the client
+      msg = msg.replace(/\bemail\s+is\s+required\b/gi, 'SMS-only subscription is not supported.')
+      msg = msg.replace(/\bemail\s+required\b/gi, 'SMS-only subscription is not supported.')
+    }
+    return res.status(500).json({ message: msg })
   }
 })
 
