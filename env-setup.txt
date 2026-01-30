@@ -1,0 +1,13 @@
+# Copy this file to .env in the same directory (status-page):
+#   cp env-setup.txt .env
+#
+# Then run: npm run dev:server
+#
+# Trigger button: Create a workflow in SuprSend dashboard with slug "status_incident"
+# (or set SUPRSEND_WORKFLOW_SLUG to your workflow slug). The workflow should have
+# recipient type = object (status_components) so it sends to object subscribers.
+
+SUPRSEND_WORKSPACE=docusign
+SUPRSEND_API_KEY=your_rest_api_key_here
+SUPRSEND_WORKFLOW_SLUG=status_incident
+PORT=3001
